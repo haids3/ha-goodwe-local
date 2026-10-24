@@ -211,6 +211,22 @@ async def test_tou_slot_switch(
 
 
 @pytest.mark.usefixtures("tou_inverter")
+async def test_unused_slot_status(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test an enabled slot without times shows unused rather than unknown."""
+    await setup_integration(hass, config_entry, [Platform.SENSOR])
+    entity_id = "sensor.mock_title_work_mode_tou_slot_3_status"
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "unused"
+
+
+@pytest.mark.usefixtures("tou_inverter")
 @pytest.mark.parametrize("allow_control", [True])
 async def test_unused_slot_switch(
     hass: HomeAssistant,

@@ -519,7 +519,8 @@
         "state": {
           "charge": "Charge",
           "discharge": "Discharge",
-          "off": "Off"
+          "off": "Off",
+          "unused": "Unused"
         }
       },
       "voltage": {

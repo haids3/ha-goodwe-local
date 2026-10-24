@@ -504,7 +504,7 @@ TOU_SLOT_STATUS = TouSlotSensorEntityDescription(
     key="status",
     translation_key="tou_slot_status",
     device_class=SensorDeviceClass.ENUM,
-    options=["off", "charge", "discharge"],
+    options=["off", "charge", "discharge", "unused"],
     value=_status,
 )
 
@@ -607,6 +607,14 @@ class TouSlotSensor(CoordinatorEntity[GoodweSettingsCoordinator], SensorEntity):
 
 class TouSlotStatusSensor(TouSlotSensor):
     """A TOU slot at a glance: off, charge or discharge, with its schedule."""
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the slot's status, or unused for an empty slot."""
+        if (slot := self._slot) is not None and not slot.configured:
+            return "unused"
+        return super().native_value
 
     @property
     @override
