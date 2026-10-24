@@ -22,6 +22,9 @@ SCAN_INTERVAL = timedelta(seconds=10)
 SETTINGS_SCAN_INTERVAL = timedelta(minutes=5)
 # Six racks are six requests, so they are read less often than the runtime data
 BATTERY_RACK_SCAN_INTERVAL = timedelta(seconds=60)
+# The racks stop answering for a minute most nights; their entities keep the
+# last readings through this many failed reads in a row
+BATTERY_RACK_HELD_READS = 4
 FIRMWARE_CHECK_INTERVAL = timedelta(days=1)
 
 CONF_MODEL_FAMILY = "model_family"

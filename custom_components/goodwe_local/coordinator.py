@@ -20,6 +20,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    BATTERY_RACK_HELD_READS,
     BATTERY_RACK_SCAN_INTERVAL,
     FIRMWARE_CHECK_INTERVAL,
     SCAN_INTERVAL,
@@ -226,15 +227,38 @@ class GoodweBatteryRackCoordinator(DataUpdateCoordinator[dict[int, BatteryCluste
         self.inverter = inverter
         # Serial, versions, cells and SOH, read once at setup
         self.info = {rack.index: rack for rack in info}
+        self._failed_reads = 0
 
     @override
     async def _async_update_data(self) -> dict[int, BatteryCluster]:
-        """Read the racks' live data."""
+        """Read the racks' live data, holding the last through brief failures."""
         try:
-            racks = await self.inverter.read_battery_clusters()
+            racks = {
+                rack.index: rack for rack in await self.inverter.read_battery_clusters()
+            }
         except InverterError as err:
+            if self._hold(err):
+                return self.data
             raise UpdateFailed(err) from err
-        return {rack.index: rack for rack in racks}
+        # A short rack count is read the same way as a failed read
+        if self.data and (missing := self.data.keys() - racks.keys()):
+            if self._hold(f"racks {sorted(missing)} missing"):
+                return {**self.data, **racks}
+            return racks
+        self._failed_reads = 0
+        return racks
+
+    def _hold(self, reason: object) -> bool:
+        """Count a failed read; answer whether to keep the last readings."""
+        self._failed_reads += 1
+        if self.data is None or self._failed_reads > BATTERY_RACK_HELD_READS:
+            return False
+        _LOGGER.debug(
+            "Keeping the last rack readings after failed read %d: %s",
+            self._failed_reads,
+            reason,
+        )
+        return True
 
 
 class GoodweFirmwareCoordinator(DataUpdateCoordinator[list[FirmwareRelease]]):

@@ -16,7 +16,7 @@ from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.goodwe_local.const import DOMAIN
+from custom_components.goodwe_local.const import BATTERY_RACK_HELD_READS, DOMAIN
 
 from .conftest import TEST_SERIAL, setup_integration
 
@@ -141,45 +141,69 @@ async def test_rack_status(
     assert hass.states.get("sensor.mock_title_battery_rack_1_status").state == state
 
 
-async def test_rack_stops_reporting(
+@pytest.mark.parametrize(
+    ("failure", "entity_id"),
+    [
+        pytest.param(
+            {"side_effect": InverterError},
+            "sensor.mock_title_battery_rack_1_power",
+            id="read_fails",
+        ),
+        pytest.param(
+            {"return_value": [_rack(1, -13.72)]},
+            "sensor.mock_title_battery_rack_2_power",
+            id="rack_missing",
+        ),
+    ],
+)
+async def test_rack_failures_hold_the_last_readings(
+    hass: HomeAssistant,
+    rack_inverter: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    failure: dict,
+    entity_id: str,
+) -> None:
+    """Test racks keep their readings through brief failures, then go unavailable."""
+    await setup_integration(hass, config_entry, [Platform.SENSOR])
+    held = hass.states.get(entity_id).state
+    rack_inverter.read_battery_clusters.configure_mock(**failure)
+
+    async def read() -> str:
+        freezer.tick(timedelta(seconds=60))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        return hass.states.get(entity_id).state
+
+    states = [await read() for _ in range(BATTERY_RACK_HELD_READS + 1)]
+
+    assert states == [held] * BATTERY_RACK_HELD_READS + [STATE_UNAVAILABLE]
+
+
+async def test_rack_read_recovers(
     hass: HomeAssistant,
     rack_inverter: MagicMock,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a rack missing from a read shows unavailable, the others don't."""
+    """Test a good read shows new readings and starts the failure count again."""
     await setup_integration(hass, config_entry, [Platform.SENSOR])
-    rack_inverter.read_battery_clusters.return_value = [_rack(1, -13.72)]
+    racks = rack_inverter.read_battery_clusters.return_value
 
-    freezer.tick(timedelta(seconds=60))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    async def read(**result: object) -> str:
+        rack_inverter.read_battery_clusters.configure_mock(**result)
+        freezer.tick(timedelta(seconds=60))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        return hass.states.get("sensor.mock_title_battery_rack_1_power").state
 
-    assert hass.states.get("sensor.mock_title_battery_rack_1_power").state == "-1207"
+    for _ in range(BATTERY_RACK_HELD_READS):
+        assert await read(side_effect=InverterError) == "-1207"
     assert (
-        hass.states.get("sensor.mock_title_battery_rack_2_power").state
-        == STATE_UNAVAILABLE
+        await read(side_effect=None, return_value=[_rack(1, -10.0), *racks[1:]])
+        == "-880"
     )
-
-
-async def test_rack_read_fails(
-    hass: HomeAssistant,
-    rack_inverter: MagicMock,
-    config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test racks show unavailable while they can't be read."""
-    await setup_integration(hass, config_entry, [Platform.SENSOR])
-    rack_inverter.read_battery_clusters.side_effect = InverterError
-
-    freezer.tick(timedelta(seconds=60))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-    assert (
-        hass.states.get("sensor.mock_title_battery_rack_1_power").state
-        == STATE_UNAVAILABLE
-    )
+    assert await read(side_effect=InverterError) == "-880"
 
 
 @pytest.mark.parametrize(
