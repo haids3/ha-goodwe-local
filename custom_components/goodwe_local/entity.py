@@ -1,6 +1,7 @@
 """Devices of a GoodWe inverter."""
 
 from enum import StrEnum
+from typing import Any
 
 from goodwe import BatteryClusterInfo, Inverter
 
@@ -30,6 +31,14 @@ _SUB_DEVICES = {
 }
 
 
+def registry_kwargs(info: DeviceInfo) -> dict[str, Any]:
+    """Device info as keyword arguments for the device registry."""
+    # A dataclass from HA 2026.12, a plain dict before that
+    if (as_dict := getattr(info, "as_dict", None)) is not None:
+        return as_dict()
+    return dict(info)
+
+
 def build_devices(
     hass: HomeAssistant, entry: ConfigEntry, inverter: Inverter
 ) -> dict[GoodweDevice, DeviceInfo]:
@@ -50,7 +59,8 @@ def build_devices(
     }
     # Sub-devices link to the inverter by registry id, so it must exist first
     inverter_device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **devices[GoodweDevice.INVERTER]
+        config_entry_id=entry.entry_id,
+        **registry_kwargs(devices[GoodweDevice.INVERTER]),
     )
     for device, model in _SUB_DEVICES.items():
         devices[device] = DeviceInfo(

@@ -16,6 +16,7 @@ from .const import (
     CONF_CHECK_FIRMWARE,
     CONF_MODEL_FAMILY,
     CONF_SHOW_SETTINGS,
+    DOMAIN,
     PLATFORMS,
 )
 from .coordinator import (
@@ -129,13 +130,10 @@ def _async_remove_hidden_entities(
     if runtime_data.allow_control or runtime_data.show_settings:
         return
     device_registry = dr.async_get(hass)
-    (identifier,) = runtime_data.devices[GoodweDevice.WORK_MODE]["identifiers"]
     if device := device_registry.async_get_device_by_identifier(
-        identifier, entry.entry_id
+        (DOMAIN, f"{serial}-{GoodweDevice.WORK_MODE}"), entry.entry_id
     ):
-        device_registry.async_update_device(
-            device.id, remove_config_entry_id=entry.entry_id
-        )
+        device_registry.async_remove_device(device.id)
 
 
 def _is_setting_entity(domain: str, key: str) -> bool:

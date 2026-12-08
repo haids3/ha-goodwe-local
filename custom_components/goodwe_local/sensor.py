@@ -51,7 +51,7 @@ from .coordinator import (
     GoodweUpdateCoordinator,
     setting_unit,
 )
-from .entity import GoodweDevice, rack_device_info
+from .entity import GoodweDevice, rack_device_info, registry_kwargs
 from .tou import TouSlot
 
 # Coordinator handles all data updates, so parallel updates are not needed
@@ -243,7 +243,8 @@ async def async_setup_entry(
     if (racks := config_entry.runtime_data.racks) is not None:
         # Racks link to the battery by registry id, so it must exist first
         battery_device = dr.async_get(hass).async_get_or_create(
-            config_entry_id=config_entry.entry_id, **devices[GoodweDevice.BATTERY]
+            config_entry_id=config_entry.entry_id,
+            **registry_kwargs(devices[GoodweDevice.BATTERY]),
         )
         for index, info in racks.info.items():
             device_info = rack_device_info(
