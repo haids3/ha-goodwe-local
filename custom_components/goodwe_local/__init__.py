@@ -1,6 +1,6 @@
 """The Goodwe inverter component."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 
 from goodwe import Inverter, InverterError, connect
@@ -10,7 +10,8 @@ from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later
+from homeassistant.util.hass_dict import HassKey
 
 from .config_flow import GoodweFlowHandler
 from .const import (
@@ -20,6 +21,7 @@ from .const import (
     CONF_MODEL_FAMILY,
     CONF_SHOW_SETTINGS,
     DOMAIN,
+    MAX_RACK_WAIT,
     PLATFORMS,
 )
 from .coordinator import (
@@ -34,6 +36,9 @@ from .entity import GoodweDevice, build_devices
 from .firmware import InstalledFirmware
 
 _LOGGER = logging.getLogger(__name__)
+
+# The next wait for racks that did not answer, by config entry
+_RACK_WAITS: HassKey[dict[str, timedelta]] = HassKey(f"{DOMAIN}_rack_waits")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GoodweConfigEntry) -> bool:
@@ -166,25 +171,35 @@ async def _async_setup_battery_racks(
         return None
     racks = GoodweBatteryRackCoordinator(hass, entry, inverter, info)
     await racks.async_config_entry_first_refresh()
+    hass.data.get(_RACK_WAITS, {}).pop(entry.entry_id, None)
     return racks
 
 
 def _async_wait_for_racks(
     hass: HomeAssistant, entry: GoodweConfigEntry, inverter: Inverter
 ) -> None:
-    """Reload once racks known from before answer; the rest works meanwhile."""
+    """Reload once racks known from before answer; the rest works meanwhile.
+
+    The wait keeps growing across reloads until a setup finds the racks, so
+    racks that answer only sometimes don't keep reloading the entry.
+    """
+    waits = hass.data.setdefault(_RACK_WAITS, {})
 
     async def _check(_now: datetime) -> None:
         try:
             info = await inverter.read_battery_cluster_info()
         except InverterError:
+            _schedule()
             return
         if info:
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
-    entry.async_on_unload(
-        async_track_time_interval(hass, _check, BATTERY_RACK_SCAN_INTERVAL)
-    )
+    def _schedule() -> None:
+        wait = waits.get(entry.entry_id, BATTERY_RACK_SCAN_INTERVAL)
+        waits[entry.entry_id] = min(wait * 2, MAX_RACK_WAIT)
+        entry.async_on_unload(async_call_later(hass, wait, _check))
+
+    _schedule()
 
 
 async def async_check_port(

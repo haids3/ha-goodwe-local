@@ -1,6 +1,7 @@
 """Test the GoodWe battery rack devices."""
 
 from datetime import timedelta
+from itertools import cycle
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -236,8 +237,54 @@ async def test_known_racks_come_back(
 
         rack_inverter.read_battery_cluster_info.side_effect = None
         await wait()
+        await wait()
 
     assert hass.states.get(entity_id).state == "-1207"
+
+
+async def test_racks_that_answer_only_sometimes(
+    hass: HomeAssistant,
+    rack_inverter: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test answers that stop again at each setup don't keep reloading the entry."""
+    await setup_integration(hass, config_entry, [Platform.SENSOR])
+    # Refused at each setup, answered at each check in between
+    rack_inverter.read_battery_cluster_info.side_effect = cycle([InverterError, INFO])
+    rack_inverter.read_battery_cluster_info.reset_mock()
+
+    with patch("custom_components.goodwe_local.PLATFORMS", [Platform.SENSOR]):
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        for _ in range(60):
+            freezer.tick(BATTERY_RACK_SCAN_INTERVAL)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+
+    # Setups after 0, 1, 3, 7, 15 and 31 minutes, and the checks before them
+    assert rack_inverter.read_battery_cluster_info.await_count == 11
+
+
+async def test_racks_that_never_answer_are_asked_less_often(
+    hass: HomeAssistant,
+    rack_inverter: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test racks that are gone cost a read an hour, not one a minute."""
+    await setup_integration(hass, config_entry, [Platform.SENSOR])
+    rack_inverter.read_battery_cluster_info.side_effect = InverterError
+    rack_inverter.read_battery_cluster_info.reset_mock()
+
+    with patch("custom_components.goodwe_local.PLATFORMS", [Platform.SENSOR]):
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        for _ in range(60):
+            freezer.tick(BATTERY_RACK_SCAN_INTERVAL)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+
+    # The setup, then checks after 1, 3, 7, 15 and 31 minutes
+    assert rack_inverter.read_battery_cluster_info.await_count == 6
 
 
 @pytest.mark.parametrize(
