@@ -17,7 +17,11 @@ from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.goodwe_local.const import BATTERY_RACK_HELD_READS, DOMAIN
+from custom_components.goodwe_local.const import (
+    BATTERY_RACK_HELD_READS,
+    BATTERY_RACK_SCAN_INTERVAL,
+    DOMAIN,
+)
 
 from .conftest import TEST_SERIAL, setup_integration
 
@@ -207,19 +211,33 @@ async def test_rack_read_recovers(
     assert await read(side_effect=InverterError) == "-880"
 
 
-async def test_known_racks_are_waited_for(
+async def test_known_racks_come_back(
     hass: HomeAssistant,
     rack_inverter: MagicMock,
     config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test racks that don't answer at startup are tried again, not dropped."""
+    """Test racks that don't answer at startup are added once they do."""
     await setup_integration(hass, config_entry, [Platform.SENSOR])
+    entity_id = "sensor.mock_title_battery_rack_1_power"
     rack_inverter.read_battery_cluster_info.side_effect = InverterError
+
+    async def wait() -> None:
+        freezer.tick(BATTERY_RACK_SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
 
     with patch("custom_components.goodwe_local.PLATFORMS", [Platform.SENSOR]):
         await hass.config_entries.async_reload(config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+        await wait()
+        # The inverter's own entities don't wait for the racks
+        assert config_entry.state is ConfigEntryState.LOADED
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+        rack_inverter.read_battery_cluster_info.side_effect = None
+        await wait()
+
+    assert hass.states.get(entity_id).state == "-1207"
 
 
 @pytest.mark.parametrize(

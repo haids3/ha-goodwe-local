@@ -1,5 +1,6 @@
 """The Goodwe inverter component."""
 
+from datetime import datetime
 import logging
 
 from goodwe import Inverter, InverterError, connect
@@ -9,9 +10,11 @@ from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_time_interval
 
 from .config_flow import GoodweFlowHandler
 from .const import (
+    BATTERY_RACK_SCAN_INTERVAL,
     CONF_ALLOW_CONTROL,
     CONF_CHECK_FIRMWARE,
     CONF_MODEL_FAMILY,
@@ -152,20 +155,36 @@ async def _async_setup_battery_racks(
     """Find the battery racks; most batteries don't report any."""
     try:
         info = await inverter.read_battery_cluster_info()
-    except InverterError as err:
+    except InverterError:
         _LOGGER.debug("Could not read battery racks", exc_info=True)
         if dr.async_get(hass).async_get_device_by_identifier(
             (DOMAIN, f"{inverter.serial_number}-battery_rack_1"), entry.entry_id
         ):
-            # They were here before, so try again rather than do without them
-            # until the next reload.
-            raise ConfigEntryNotReady("Could not read the battery racks") from err
+            _async_wait_for_racks(hass, entry, inverter)
         return None
     if not info:
         return None
     racks = GoodweBatteryRackCoordinator(hass, entry, inverter, info)
     await racks.async_config_entry_first_refresh()
     return racks
+
+
+def _async_wait_for_racks(
+    hass: HomeAssistant, entry: GoodweConfigEntry, inverter: Inverter
+) -> None:
+    """Reload once racks known from before answer; the rest works meanwhile."""
+
+    async def _check(_now: datetime) -> None:
+        try:
+            info = await inverter.read_battery_cluster_info()
+        except InverterError:
+            return
+        if info:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, _check, BATTERY_RACK_SCAN_INTERVAL)
+    )
 
 
 async def async_check_port(
