@@ -568,6 +568,9 @@
     },
     "tou_slot_rejected": {
       "message": "TOU slot {slot} could not be changed: {error}"
+    },
+    "write_failed": {
+      "message": "The inverter did not take the change: {error}"
     }
   },
   "options": {

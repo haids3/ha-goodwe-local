@@ -18,6 +18,9 @@ PLATFORMS = [
 DEFAULT_NAME = "GoodWe"
 MANUFACTURER = "GoodWe"
 SCAN_INTERVAL = timedelta(seconds=10)
+# Isolated failed reads are normal, whether the inverter does not answer or
+# refuses; entities keep the last readings through this many in a row
+HELD_READS = 2
 # Picks up changes made in the GoodWe apps without adding much Modbus traffic
 SETTINGS_SCAN_INTERVAL = timedelta(minutes=5)
 # Six racks are six requests, so they are read less often than the runtime data

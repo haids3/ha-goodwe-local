@@ -3,15 +3,22 @@
 from typing import Any
 from unittest.mock import MagicMock
 
-from goodwe import Inverter
+from freezegun.api import FrozenDateTimeFactory
+from goodwe import Inverter, InverterError
 from goodwe.et import ET
+from goodwe.exceptions import PartialResponseException, RequestRejectedException
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from custom_components.goodwe_local.const import HELD_READS, SCAN_INTERVAL
 
 from .conftest import TEST_SERIAL, setup_integration
 
@@ -180,3 +187,36 @@ async def test_other_family(
         "battery_temperature": ("Battery Temperature", False),
         "meter_freq": ("Meter Frequency", False),
     }
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(RequestRejectedException("UNKNOWN"), id="refused"),
+        pytest.param(PartialResponseException(10, 20), id="incomplete"),
+    ],
+)
+async def test_brief_failures_hold_the_readings(
+    hass: HomeAssistant,
+    et_inverter: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    error: InverterError,
+) -> None:
+    """Test a refused or broken read counts like one without an answer."""
+    await setup_integration(hass, config_entry, [Platform.SENSOR])
+    entity_id = "sensor.mock_title_battery_power"
+
+    async def read(side_effect: InverterError | None) -> str:
+        et_inverter.read_runtime_data.side_effect = side_effect
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        return hass.states.get(entity_id).state
+
+    states = [await read(error) for _ in range(HELD_READS + 1)]
+    assert states == ["-2000"] * HELD_READS + [STATE_UNAVAILABLE]
+
+    # A good read starts the count again
+    assert await read(None) == "-2000"
+    assert await read(error) == "-2000"

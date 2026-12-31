@@ -10,7 +10,6 @@ from goodwe import (
     BatteryClusterInfo,
     Inverter,
     InverterError,
-    RequestFailedException,
 )
 
 from homeassistant.config_entries import ConfigEntry
@@ -23,6 +22,7 @@ from .const import (
     BATTERY_RACK_HELD_READS,
     BATTERY_RACK_SCAN_INTERVAL,
     FIRMWARE_CHECK_INTERVAL,
+    HELD_READS,
     SCAN_INTERVAL,
     SETTINGS_SCAN_INTERVAL,
 )
@@ -76,32 +76,25 @@ class GoodweUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.inverter: Inverter = inverter
         self._last_data: dict[str, Any] = {}
+        self._failed_reads = 0
 
     @override
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from the inverter."""
+        self._last_data = self.data or {}
         try:
-            self._last_data = self.data or {}
-            return await self.inverter.read_runtime_data()
-        except RequestFailedException as ex:
-            # UDP communication with inverter is by definition unreliable.
-            # It is rather normal in many environments to fail to receive
-            # proper response in usual time, so we intentionally ignore isolated
-            # failures and report problem with availability only after
-            # consecutive streak of 3 of failed requests.
-            if ex.consecutive_failures_count < 3:
-                _LOGGER.debug(
-                    "No response received (streak of %d)", ex.consecutive_failures_count
-                )
-                # return last known data
+            data = await self.inverter.read_runtime_data()
+        except InverterError as ex:
+            # Counted here, as the library counts only missing answers, not
+            # refused requests, and over the settings' and racks' reads too.
+            self._failed_reads += 1
+            _LOGGER.debug("Failed read %d in a row: %r", self._failed_reads, ex)
+            if self.data and self._failed_reads <= HELD_READS:
                 return self._last_data
             # Inverter does not respond anymore (e.g. it went to sleep mode)
-            _LOGGER.debug(
-                "Inverter not responding (streak of %d)", ex.consecutive_failures_count
-            )
-            raise UpdateFailed(ex) from ex
-        except InverterError as ex:
-            raise UpdateFailed(ex) from ex
+            raise UpdateFailed(str(ex) or repr(ex)) from ex
+        self._failed_reads = 0
+        return data
 
     def sensor_value(self, sensor: str) -> Any:
         """Answer current (or last known) value of the sensor."""
@@ -172,6 +165,7 @@ class GoodweSettingsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.inverter = inverter
         self.supported: frozenset[str] | None = None
+        self._failed_reads = 0
 
     @override
     async def _async_update_data(self) -> dict[str, Any]:
@@ -183,7 +177,12 @@ class GoodweSettingsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key in self.supported:
                 data[key] = await _SETTINGS[key](self.inverter)
         except (InverterError, ValueError) as err:
-            raise UpdateFailed(err) from err
+            self._failed_reads += 1
+            if self.data and self._failed_reads <= HELD_READS:
+                _LOGGER.debug("Keeping the last settings after a failed read: %r", err)
+                return self.data
+            raise UpdateFailed(str(err) or repr(err)) from err
+        self._failed_reads = 0
         return data
 
     async def _async_probe(self) -> dict[str, Any]:

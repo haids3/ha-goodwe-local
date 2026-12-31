@@ -4,7 +4,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
-from goodwe import InverterError, WorkModeSwitch
+from goodwe import InverterError, RequestFailedException, WorkModeSwitch
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -26,8 +26,10 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+
+from custom_components.goodwe_local.const import HELD_READS
 
 from .conftest import setup_integration
 
@@ -183,6 +185,26 @@ async def test_turn_on_rejected(
     assert hass.states.get(PEAK_SHAVING_ENTITY_ID).state == STATE_OFF
 
 
+async def test_write_fails(
+    hass: HomeAssistant,
+    mock_switches: MagicMock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test an inverter that does not answer a write gives a readable error."""
+    mock_switches.set_work_mode_switch.side_effect = RequestFailedException("no answer")
+    await _setup(hass, config_entry)
+
+    with pytest.raises(HomeAssistantError, match="no answer|write_failed"):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: BACKUP_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert hass.states.get(BACKUP_ENTITY_ID).state == STATE_OFF
+
+
 async def test_polling(
     hass: HomeAssistant,
     mock_switches: MagicMock,
@@ -213,15 +235,18 @@ async def test_polling_error(
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a switch is unavailable while the inverter cannot be read."""
+    """Test a switch rides out brief failures, then is unavailable."""
     await _setup(hass, config_entry)
     switches = mock_switches.get_work_mode_switches.return_value
     mock_switches.get_work_mode_switches.side_effect = InverterError
 
-    freezer.tick(timedelta(minutes=5))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert hass.states.get(TOU_ENTITY_ID).state == STATE_UNAVAILABLE
+    states = []
+    for _ in range(HELD_READS + 1):
+        freezer.tick(timedelta(minutes=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        states.append(hass.states.get(TOU_ENTITY_ID).state)
+    assert states == [STATE_ON] * HELD_READS + [STATE_UNAVAILABLE]
 
     mock_switches.get_work_mode_switches.side_effect = None
     mock_switches.get_work_mode_switches.return_value = switches

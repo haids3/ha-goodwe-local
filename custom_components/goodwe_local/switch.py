@@ -3,12 +3,12 @@
 from datetime import datetime, timedelta
 from typing import Any, override
 
-from goodwe import Inverter, WorkModeSwitch
+from goodwe import Inverter, InverterError, WorkModeSwitch
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
@@ -65,6 +65,15 @@ async def async_setup_entry(
         for slot in settings.data.get(SETTING_TOU_SLOTS, {}).values()
     )
     async_add_entities(entities)
+
+
+def _write_failed(err: InverterError) -> HomeAssistantError:
+    """Say that the inverter did not take a change."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="write_failed",
+        translation_placeholders={"error": str(err) or type(err).__name__},
+    )
 
 
 class GoodweSettingSwitchEntity(
@@ -173,6 +182,8 @@ class InverterWorkModeSwitchEntity(GoodweSettingSwitchEntity):
                 translation_key="work_mode_switch_rejected",
                 translation_placeholders={"error": str(err)},
             ) from err
+        except InverterError as err:
+            raise _write_failed(err) from err
         await self._async_written(enabled)
 
 
@@ -233,4 +244,6 @@ class TouSlotSwitchEntity(GoodweSettingSwitchEntity):
                 translation_key="tou_slot_rejected",
                 translation_placeholders={"slot": str(self._index), "error": str(err)},
             ) from err
+        except InverterError as err:
+            raise _write_failed(err) from err
         await self._async_written(enabled)

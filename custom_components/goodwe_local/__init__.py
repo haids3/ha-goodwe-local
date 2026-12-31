@@ -53,6 +53,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodweConfigEntry) -> bo
         except InverterError:
             raise ConfigEntryNotReady from err
 
+    # Also when setup fails from here on: the inverter allows few connections
+    entry.async_on_unload(inverter._protocol.close)
+
     # Create update coordinator
     coordinator = GoodweUpdateCoordinator(hass, entry, inverter)
 
@@ -149,8 +152,14 @@ async def _async_setup_battery_racks(
     """Find the battery racks; most batteries don't report any."""
     try:
         info = await inverter.read_battery_cluster_info()
-    except InverterError:
+    except InverterError as err:
         _LOGGER.debug("Could not read battery racks", exc_info=True)
+        if dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, f"{inverter.serial_number}-battery_rack_1"), entry.entry_id
+        ):
+            # They were here before, so try again rather than do without them
+            # until the next reload.
+            raise ConfigEntryNotReady("Could not read the battery racks") from err
         return None
     if not info:
         return None

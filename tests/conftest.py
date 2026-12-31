@@ -43,6 +43,7 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 def fixture_mock_inverter() -> Generator[MagicMock]:
     """Set up inverter fixture."""
     mock_inverter = MagicMock(spec=Inverter)
+    mock_inverter._protocol = MagicMock(close=AsyncMock())
     mock_inverter.serial_number = TEST_SERIAL
     mock_inverter.arm_version = 1
     mock_inverter.arm_svn_version = 2

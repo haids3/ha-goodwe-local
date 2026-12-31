@@ -1,7 +1,7 @@
 """Test the GoodWe battery rack devices."""
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from goodwe import BatteryCluster, BatteryClusterInfo, InverterError
@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -204,6 +205,21 @@ async def test_rack_read_recovers(
         == "-880"
     )
     assert await read(side_effect=InverterError) == "-880"
+
+
+async def test_known_racks_are_waited_for(
+    hass: HomeAssistant,
+    rack_inverter: MagicMock,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test racks that don't answer at startup are tried again, not dropped."""
+    await setup_integration(hass, config_entry, [Platform.SENSOR])
+    rack_inverter.read_battery_cluster_info.side_effect = InverterError
+
+    with patch("custom_components.goodwe_local.PLATFORMS", [Platform.SENSOR]):
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.mark.parametrize(
